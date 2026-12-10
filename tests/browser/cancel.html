@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>lumet cancel</title></head>
+<body><div id="app"></div>
+<script type="module">
+// A failed sign-in followed by closing the panel with the X must leave the app alive. Synthetic data.
+const lines = [];
+const send = () => fetch('http://localhost:5174/r?' + encodeURIComponent(lines.join('\n')), { mode: 'no-cors' }).catch(() => {});
+const check = (name, ok, extra = '') => { lines.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' ' + extra}`); send(); };
+const finish = () => { sessionStorage.removeItem('cancel-test'); lines.push('DONE'); send(); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, what, ms = 8000) => { const t = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t > ms) throw new Error('timeout: ' + what); await sleep(40); } };
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const byText = (s, text, root = document) => $$(s, root).find((e) => e.textContent.trim() === text);
+const top = () => $$('.overlay.open').at(-1);
+const setVal = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+
+try {
+  const secondLoad = sessionStorage.getItem('cancel-test') === '1';
+  if (!secondLoad) localStorage.clear();
+  // The ordinary connect only exists on a touch device: pretend to be the phone.
+  const media = window.matchMedia.bind(window);
+  window.matchMedia = (q) => (q === '(hover: hover) and (pointer: fine)' ? { matches: false } : media(q));
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (url, init = {}) => (String(url).includes('supabase.co') ? Promise.resolve(new Response('{}', { status: 400 })) : realFetch(url, init));
+  await import('/src/main.ts');
+  if (!secondLoad) {
+    await until(() => byText('button', 'Agregar cuenta'), 'empty state');
+    byText('.tab', 'Ajustes').click();
+    (await until(() => byText('button', 'Activar respaldo en la nube'), 'cloud button')).click();
+    const sheet = await until(top, 'cloud sheet');
+    setVal($('input[type=email]', sheet), 'owner@example.test');
+    const pw = $$('input[type=password]', sheet);
+    setVal(pw[0], 'wrong-password'); setVal(pw[1], 'frase-de-prueba'); setVal(pw[2], 'frase-de-prueba');
+    byText('button', 'Conectar', sheet).click();
+    await until(() => $('.form-error', sheet)?.textContent.includes('incorrectos'), 'error text');
+    check('a wrong password is explained', true);
+    sessionStorage.setItem('cancel-test', '1');
+    $('.sheet-x', sheet).click();
+    await sleep(2000);
+    sessionStorage.removeItem('cancel-test');
+    check('the app is still alive after closing the panel', $$('.overlay').length === 0 && $('#view').childElementCount > 0);
+    finish();
+  } else {
+    await until(() => $('#view')?.childElementCount > 0, 'screen after restart');
+    check('closing after a sign-in attempt restarts the app, which stays alive', $$('.overlay').length === 0);
+    finish();
+  }
+} catch (e) {
+  lines.push('FAIL ' + (e.stack || e)); finish();
+}
+</script>
+</body></html>

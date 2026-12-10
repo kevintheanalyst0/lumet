@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>lumet tabs</title></head>
+<body><div id="app"></div>
+<script type="module">
+// Each tag tab of a card statement speaks only about its own money, and the header has room. Synthetic data.
+const lines = [];
+const send = () => fetch('http://localhost:5174/r?' + encodeURIComponent(lines.join('\n')), { mode: 'no-cors' }).catch(() => {});
+const check = (name, ok, extra = '') => { lines.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' ' + extra}`); send(); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, what, ms = 8000) => { const t = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t > ms) throw new Error('timeout: ' + what); await sleep(40); } };
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const byText = (s, text) => $$(s).find((e) => e.textContent.trim() === text);
+const summary = () => Object.fromEntries($$('.row', $('.group')).map((r) => [r.firstElementChild.textContent, r.lastElementChild.textContent]));
+try {
+  localStorage.clear();
+  const { IndexedDbDatabase } = await import('/src/data/indexeddb.ts');
+  const repo = await import('/src/domain/repo.ts');
+  const { toISODate } = await import('/src/lib/date.ts');
+  const db = await IndexedDbDatabase.open();
+  await repo.ensureDefaults(db);
+  await db.put('accounts', { id: 'c', name: 'Tarjeta', kind: 'credit', openingBalance: 0, sortOrder: 1 });
+  await db.put('settings', { id: 'settings', cutDay: 10, payDay: 30, sharedTagName: 'Compartido', mineTagName: 'Mío', upcoming: [{ id: 'a', name: 'Servicio A', amount: 8500, via: 'card' }] });
+  const spend = (id, amount, tag) => db.put('movements', { id, order: 1, createdAt: '2026-01-01T00:00:00Z', type: 'expense', accountId: 'c', amount, date: toISODate(new Date()), tag });
+  await spend('m', 63700, 'mine');
+  await spend('s', 110100, 'shared');
+  await import('/src/main.ts');
+  (await until(() => byText('.tab', 'Movimientos'), 'tabs')).click();
+  await until(() => $('.group .total-row'), 'statement');
+  check('all: own and shared apart, never their sum', summary()['Por pagar'] === 'Mío$637.00Compartido$1,101.00' && summary()['A juntar'] === 'Mío$722.00Compartido$1,101.00' && !$('#view').textContent.includes('$1,738.00'), JSON.stringify(summary()));
+  byText('.segmented button', 'Mío').click();
+  await until(() => summary()['Por pagar'] === '$637.00', 'own tab');
+  check('own tab: only own money, to pay and to set aside, with no repeated total', summary()['A juntar'] === '$722.00' && !('Total Mío' in summary()) && !('Ya cubierto' in summary()), JSON.stringify(summary()));
+  byText('.segmented button', 'Compartido').click();
+  await until(() => summary()['Por pagar'] === '$1,101.00', 'shared tab');
+  check('shared tab: only shared money, no planned own charges', summary()['Por pagar'] === '$1,101.00' && !('A juntar' in summary()), JSON.stringify(summary()));
+  const header = () => $$('.ledger-head .pair-line').map((l) => l.textContent).join('|');
+  check('shared tab: the header shows only the shared debt', header() === 'Compartido$1,101.00', header());
+  byText('.segmented button', 'Todos').click();
+  await until(() => header().includes('|'), 'all tab');
+  const amounts = $$('.ledger-head .pair-line').map((l) => l.getBoundingClientRect());
+  check('all: the two debts sit one above the other, with no reconcile button', amounts.length === 2 && amounts[1].top >= amounts[0].bottom && header() === 'Mío$637.00|Compartido$1,101.00' && !byText('button', 'Cuadrar con el banco'), header());
+  check('nothing sticks out sideways', document.documentElement.scrollWidth <= window.innerWidth, `${document.documentElement.scrollWidth} > ${window.innerWidth}`);
+} catch (e) {
+  lines.push('FAIL ' + (e.stack || e));
+}
+lines.push('DONE'); send();
+</script>
+</body></html>

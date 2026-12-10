@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>lumet colors</title></head>
+<body><div id="app"></div>
+<script type="module">
+// Home divides each statement into own and shared, and colour tells debt, settled and still-to-come apart. Synthetic data.
+const lines = [];
+const send = () => fetch('http://localhost:5174/r?' + encodeURIComponent(lines.join('\n')), { mode: 'no-cors' }).catch(() => {});
+const check = (name, ok, extra = '') => { lines.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' ' + extra}`); send(); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, what, ms = 8000) => { const t = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t > ms) throw new Error('timeout: ' + what); await sleep(40); } };
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const byText = (s, text) => $$(s).find((e) => e.textContent.trim() === text);
+const color = (el) => getComputedStyle(el).color;
+const RED = 'rgb(215, 0, 21)', GREEN = 'rgb(28, 124, 58)', ORANGE = 'rgb(185, 68, 10)';
+try {
+  localStorage.clear();
+  const { IndexedDbDatabase } = await import('/src/data/indexeddb.ts');
+  const repo = await import('/src/domain/repo.ts');
+  const { toISODate, addDays } = await import('/src/lib/date.ts');
+  const { periodOf } = await import('/src/domain/periods.ts');
+  const db = await IndexedDbDatabase.open();
+  await repo.ensureDefaults(db);
+  await db.put('accounts', { id: 'c', name: 'Tarjeta', kind: 'credit', openingBalance: 0, sortOrder: 1 });
+  await db.put('accounts', { id: 'd', name: 'Cuenta A', kind: 'debit', openingBalance: 50000, sortOrder: 2 });
+  const today = toISODate(new Date());
+  const closed = addDays(periodOf(today, { cutDay: 10, payDay: 30 }).start, -3);
+  const spend = (id, amount, date, tag) => db.put('movements', { id, order: 1, createdAt: '2026-01-01T00:00:00Z', type: 'expense', accountId: 'c', amount, date, tag });
+  await spend('a', 10000, closed, 'mine');
+  await spend('b', 20000, closed, 'shared');
+  await spend('c1', 63700, today, 'mine');
+  await spend('c2', 110100, today, 'shared');
+  await import('/src/main.ts');
+  await until(() => $('.pair'), 'home');
+  const lines2 = (r) => $$('.pair-line', r).map((t) => t.textContent).join('|');
+  const amount = (r, i) => $$('.pair .acc-balance', r)[i];
+  const current = $('.current-cut button.row');
+  check('what is due now and the current cut show two separate amounts', lines2($('.now')) === 'Mío$100.00|Compartido$200.00' && lines2(current) === 'Mío$637.00|Compartido$1,101.00', lines2($('.now')) + ' / ' + lines2(current));
+  const stacked = $$('.pair-line', current).map((e) => e.getBoundingClientRect());
+  check('one above the other, on the right of the row', stacked[1].top >= stacked[0].bottom && stacked[0].left > current.getBoundingClientRect().left + current.getBoundingClientRect().width / 3, `${stacked[0].left}`);
+  const total = $$('.total-row').find((r) => r.textContent.includes('Toda la deuda'));
+  check('all the debt is two amounts, in red', lines2(total) === 'Mío$737.00|Compartido$1,301.00' && color(amount(total, 0)) === RED && color(amount(total, 1)) === RED, lines2(total));
+  check('no combined total anywhere on home', !['$300.00', '$1,738.00', '$2,038.00'].some((v) => $('#view').textContent.includes(v)), $('#view').textContent);
+  check('what is overdue is red, the open cut black', color(amount($('.now'), 0)) === RED && color(amount(current, 0)) !== RED, color(amount(current, 0)));
+  const stat = (label) => $$('.stat').find((e) => $('.stat-label', e).textContent === label);
+  check('home: money in the account black, shared to receive orange', color($('.stat-value', stat('Débito'))) !== RED && color(amount($('.owed-line'), 0)) === ORANGE);
+  check('now comes first, then the current cut, then what is owed and the balances', ['.now', '.current-cut', '.owed-line', '.saldos'].map((s) => $(s).getBoundingClientRect().top).every((v, i, a) => i === 0 || v > a[i - 1]));
+  byText('.tab', 'Movimientos').click();
+  await until(() => $('.group .total-row'), 'statement');
+  const row = (label) => $$('.group .row').find((r) => r.firstElementChild.textContent === label);
+  check('the overdue statement shows what is left in red', $$('.acc-balance', row('Por pagar')).every((e) => color(e) === RED));
+  byText('.tab', 'Inicio').click();
+  await until(() => byText('button', 'Pagué la tarjeta'), 'home again');
+  byText('button', 'Pagué la tarjeta').click();
+  const sheet = await until(() => $('.overlay.open'), 'payment sheet');
+  $('button[type=submit]', sheet).click();
+  await until(() => !$('.overlay'), 'payment saved').catch(() => { throw new Error('sheet stayed: ' + $('.overlay')?.textContent.slice(0, 200)); });
+  await until(() => $('.now-amount')?.textContent === '$0.00', 'closed statement paid').catch(() => { throw new Error('now: ' + $('.now')?.textContent); });
+  check('with nothing overdue, home says so in green', $('.now').textContent.includes('Al día') && color($('.now-amount')) === GREEN);
+  byText('.tab', 'Movimientos').click();
+  (await until(() => byText('.chip', 'Tarjeta'), 'card chip')).click();
+  await until(() => $('.chip.on')?.textContent === 'Tarjeta' && $$('select[aria-label=Periodo] option').length > 2, 'card ledger');
+  const sel = $('select[aria-label=Periodo]');
+  sel.value = $$('option', sel).at(-1).value; sel.dispatchEvent(new Event('change', { bubbles: true }));
+  await until(() => row('Ya cubierto'), 'paid statement').catch(() => { throw new Error('options: ' + $$('select[aria-label=Periodo] option').map((o) => o.textContent).join(' / ') + ' | chosen: ' + $('select[aria-label=Periodo]')?.selectedOptions[0]?.textContent + ' | summary: ' + $('.group')?.textContent + ' | account: ' + $('.chip.on')?.textContent); });
+  check('a settled statement is green', [...$$('.acc-balance', row('Ya cubierto')), ...$$('.acc-balance', row('Por pagar'))].every((e) => color(e) === GREEN));
+  check('nothing sticks out sideways', document.documentElement.scrollWidth <= window.innerWidth);
+} catch (e) {
+  lines.push('FAIL ' + (e.stack || e));
+}
+lines.push('DONE'); send();
+</script>
+</body></html>

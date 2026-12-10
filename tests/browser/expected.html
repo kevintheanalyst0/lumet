@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>lumet expected</title></head>
+<body><div id="app"></div>
+<script type="module">
+// Expected monthly expenses on the home screen. Synthetic data.
+const lines = [];
+const send = () => fetch('http://localhost:5174/r?' + encodeURIComponent(lines.join('\n')), { mode: 'no-cors' }).catch(() => {});
+const check = (name, ok, extra = '') => { lines.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' ' + extra}`); send(); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, what, ms = 8000) => { const t = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t > ms) throw new Error('timeout: ' + what); await sleep(40); } };
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+try {
+  localStorage.clear();
+  const { IndexedDbDatabase } = await import('/src/data/indexeddb.ts');
+  const repo = await import('/src/domain/repo.ts');
+  const { toISODate } = await import('/src/lib/date.ts');
+  const db = await IndexedDbDatabase.open();
+  await repo.ensureDefaults(db);
+  await db.put('accounts', { id: 'c', name: 'Tarjeta', kind: 'credit', openingBalance: 0, sortOrder: 1 });
+  await db.put('settings', { id: 'settings', cutDay: 10, payDay: 30, sharedTagName: 'Compartido', mineTagName: 'Mío', upcoming: [
+    { id: 'a', name: 'Servicio A', amount: 10000, day: 1, via: 'card' }, { id: 'b', name: 'Servicio B', amount: 15000, via: 'card' }] });
+  await db.put('movements', { id: 'm', order: 1, createdAt: '2026-01-01T00:00:00Z', type: 'expense', accountId: 'c', amount: 15000, date: toISODate(new Date()), tag: 'mine' });
+  await import('/src/main.ts');
+  const group = await until(() => $('.expected'), 'section');
+  const rows = $$('.due-row', group);
+  check('home lists only what has no movement yet', rows.length === 1 && rows[0].textContent.includes('Servicio A') && !group.textContent.includes('Servicio B'), group.textContent);
+  check('it is headed as still to be charged, with the amount once', $('.group-title', group).textContent === 'Falta por cobrarse' && group.textContent.split('$100.00').length === 2, group.textContent);
+  check('home only informs: no ticks, no add button, nothing to tap', !$('.tick', group) && !$('button', group) && !group.textContent.includes('Agregar'), group.innerHTML);
+  // Coming statements: planned card charges show in Movimientos and on the home list, outside every balance.
+  const debt = $$('.total-row').find((e) => e.textContent.includes('Toda la deuda')).textContent;
+  check('planned charges do not change the debt', debt.includes('Mío$150.00'), debt);
+  check('home says what to put aside', $$('.plan-note').some((e) => e.textContent.includes('$250.00')), $$('.plan-note').map((e) => e.textContent).join('|'));
+  const byText = (s, text) => $$(s).find((e) => e.textContent.trim() === text);
+  byText('.tab', 'Movimientos').click();
+  (await until(() => byText('.chip', 'Tarjeta'), 'card chip')).click();
+  const select = await until(() => $('select[aria-label=Periodo]'), 'period select');
+  const future = $$('option', select).filter((o) => o.textContent.includes('próximo'));
+  check('six coming statements can be picked', future.length === 6, String(future.length));
+  select.value = future.at(-1).value; // options go newest first: the last "próximo" is the very next cut
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  await until(() => $('.expected-row'), 'planned rows');
+  check('lists both as planned', $$('.expected-row').length === 2 && $$('.tag.planned').length === 2, String($$('.expected-row').length));
+  const summary = $('.group').textContent;
+  check('shows what to put aside for that cut', summary.includes('A juntar') && summary.includes('$250.00'), summary);
+  byText('.tab', 'Inicio').click();
+  await until(() => $('.expected .group'), 'home again');
+  $$('.tab').find((t) => t.textContent.includes('Ajustes')).click();
+  (await until(() => $$('button.row').find((r) => r.textContent.startsWith('Servicio A')), 'settings list')).click();
+  await until(() => $('.overlay.open'), 'edit sheet');
+  check('the list is edited in Ajustes', $('.overlay.open').textContent.includes('Editar gasto previsto'));
+} catch (e) {
+  lines.push('FAIL ' + (e.stack || e));
+}
+lines.push('DONE'); send();
+</script>
+</body></html>

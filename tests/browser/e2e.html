@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>lumet e2e</title></head>
+<body><div id="app"></div>
+<script type="module">
+// Dev-only end-to-end run: drives the real UI in a fresh browser profile and reports PASS/FAIL lines to a
+// logger on :5174 (see smoke.html). All data is synthetic.
+const lines = [];
+const send = () => fetch('http://localhost:5174/r?' + encodeURIComponent(lines.join('\n')), { mode: 'no-cors' }).catch(() => {});
+const check = (name, ok, extra = '') => { lines.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' ' + extra}`); send(); };
+window.addEventListener('error', (e) => { lines.push('FAIL error ' + e.message); send(); });
+window.addEventListener('unhandledrejection', (e) => { lines.push('FAIL reject ' + (e.reason?.stack || e.reason)); send(); });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, what, ms = 4000) => { const t = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t > ms) throw new Error('timeout: ' + what); await sleep(30); } };
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const byText = (s, text, root = document) => $$(s, root).find((e) => e.textContent.trim() === text);
+const top = () => $$('.overlay.open').at(-1);
+const click = (el) => { if (!el) throw new Error('missing element'); el.click(); };
+const setVal = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+const settle = () => sleep(120);
+const closed = async () => until(() => !top(), 'sheet closed');
+
+async function addAccount(name, kindLabel, opening, viaEmptyState) {
+  // After the first account, new ones are added from Ajustes > Avanzado.
+  if (!viaEmptyState) await goTab('Ajustes');
+  click(byText('button', 'Agregar cuenta'));
+  const sheet = await until(top, 'account sheet');
+  const inputs = $$('input[type=text]', sheet);
+  setVal(inputs[0], name);
+  if (kindLabel) click(byText('button', kindLabel, sheet));
+  setVal($$('input[type=text]', sheet)[1], opening);
+  click($('.btn.primary', sheet));
+  await closed(); await settle();
+  if (!viaEmptyState) await goTab('Inicio');
+}
+const cuadreRow = (name) => $$('.cuadre-row').find((e) => e.textContent.startsWith(`Cuadrar ${name}`));
+
+async function addMovement({ type, amount, category, account, to, mine, note }) {
+  click($('.fab'));
+  const sheet = await until(top, 'movement sheet');
+  if (type) { click(byText('button', type, sheet)); await settle(); }
+  setVal($('.amount-input', sheet), amount);
+  const selects = () => $$('.dyn select', sheet);
+  if (type === 'Transferencia') {
+    if (account) { const s = selects()[0]; setVal(s, $$('option', s).find((o) => o.textContent === account).value); await settle(); }
+    if (to) { const s = selects()[1]; setVal(s, $$('option', s).find((o) => o.textContent === to).value); await settle(); }
+  } else if (account) {
+    click(byText('.chip', account, $('.chips[aria-label=Cuenta]', sheet))); await settle();
+  }
+  if (category) { click(byText('.chip', category, sheet)); }
+  if (mine) { click(byText('.segmented button', 'Mío', sheet)); }
+  if (note) setVal($('input[placeholder^="Nota"]', sheet), note);
+  click($('button[type=submit]', sheet));
+  await settle();
+  // Tests add similar movements on purpose: confirm the duplicate warning when it shows up.
+  const warn = byText('button', 'Sí, es otro'); if (warn) { click(warn); await settle(); }
+  await closed(); await settle();
+}
+
+const stat =(label) => $$('.stat').find((e) => e.querySelector('.stat-label')?.textContent === label)?.querySelector('.stat-value')?.textContent;
+const have = () => stat('Débito');
+// Two separate amounts, each with its card: "Mío$1.00|Compartido$2.00".
+const pairOf = (root) => $$('.pair-line', typeof root === 'string' ? $(root) : root).map((l) => l.textContent).join('|');
+// The add button lives in the bar: it must never sit over the content.
+const addButtonClear = () => { const f = $('.fab').getBoundingClientRect(); const bar = $('.tabbar').getBoundingClientRect(); return $('.fab').parentElement === $('.tabbar') && f.top >= bar.top && f.bottom <= bar.bottom; };
+const goTab = async (label) => { click(byText('.tab', label)); await settle(); };
+const ledgerBalances = () => $$('.mv-row').map((r) => $('.mv-bal', r).textContent);
+// Movimientos opens on the statement in progress; the ledger checks look at every period.
+const showAll = async () => { const s = $('select[aria-label=Periodo]'); if (s && s.value !== 'all') { setVal(s, 'all'); await settle(); } };
+const pick = async (name) => { click(byText('.chip', name, $('.switch'))); await settle(); await showAll(); };
+
+try {
+  // This run drives the phone app; a computer gets the view-only connect panel (covered by viewonly.html).
+  const media = window.matchMedia.bind(window);
+  window.matchMedia = (q) => (q === '(hover: hover) and (pointer: fine)' ? { matches: false } : media(q));
+  await import('/src/main.ts');
+  await until(() => byText('button', 'Agregar cuenta'), 'empty state');
+  check('first run shows the add-account empty state', true);
+
+  await addAccount('Cuenta A', null, '1,000', true);
+  check('home shows the debit card with $1,000.00', have() === '$1,000.00', have());
+  await addAccount('Efectivo', 'Efectivo', '', false);
+  await addAccount('Tarjeta', 'Crédito', '3,000', false);
+  const labels = $$('.saldos .stat-label').map((e) => e.textContent);
+  check('home shows the money there is in one row, without a card total', labels.join() === 'Débito,Efectivo', labels.join());
+  const tops = new Set($$('.saldos .stat').map((e) => Math.round(e.getBoundingClientRect().top)));
+  check('the balances really sit side by side and fit', tops.size === 1 && document.documentElement.scrollWidth <= window.innerWidth, [...tops].join());
+  check('debt from before the first movement is due now', pairOf('.now') === 'Anterior$3,000.00' && $('.now').textContent.includes('Saldo anterior'), $('.now')?.textContent);
+
+  await addMovement({ type: 'Ingreso', amount: '1500', category: 'Venta', account: 'Cuenta A' });
+  check('1,000 + 1,500 = 2,500', have() === '$2,500.00', have());
+  await addMovement({ type: 'Gasto', amount: '180', category: 'Comida', account: 'Cuenta A', note: 'Tacos' });
+  await addMovement({ type: 'Gasto', amount: '650', category: 'Salidas', account: 'Cuenta A' });
+  await addMovement({ type: 'Transferencia', amount: '500', account: 'Cuenta A', to: 'Efectivo' });
+  check('debit 1,170 and cash 500 after expenses + withdrawal (transfer is not spending)', stat('Débito') === '$1,170.00' && stat('Efectivo') === '$500.00', stat('Débito') + ' ' + stat('Efectivo'));
+
+  await goTab('Movimientos');
+  const periodNow = $('select[aria-label=Periodo]');
+  check('movements open on the statement in progress', periodNow.value !== 'all' && periodNow.selectedOptions[0].textContent.includes('en curso'), periodNow.value);
+  click(byText('.chip', 'Efectivo', $('.switch'))); await settle();
+  check('switching account stays on the statement in progress', $('select[aria-label=Periodo]').selectedOptions[0].textContent.includes('en curso'));
+  await pick('Cuenta A');
+  check('ledger shows running balance after each movement (newest first)', ledgerBalances().join() === '$1,170.00,$1,670.00,$2,320.00,$2,500.00', ledgerBalances().join());
+  check('big balance matches the last row', $('.big-balance').textContent === '$1,170.00', $('.big-balance').textContent);
+  await pick('Cuenta A');
+  const noted = $$('.mv-row').find((r) => r.textContent.includes('Tacos'));
+  check('note is the big text and the category sits underneath', $('.mv-title', noted).textContent.startsWith('Tacos') && $('.small', noted).textContent === 'Comida', noted.textContent);
+  check('saldo has its own column with a header', $$('.ledger-cols span').map((e) => e.textContent).join() === 'Movimiento,Monto,Saldo' && !!$('.mv-bal', noted), '');
+  await pick('Efectivo');
+  check('cash received the withdrawal', ledgerBalances().join() === '$500.00' && $('.big-balance').textContent === '$500.00', ledgerBalances().join());
+
+  await addMovement({ type: 'Gasto', amount: '500', category: 'Comida', account: 'Tarjeta' });
+  await pick('Tarjeta');
+  check('card expense deepens the debt and defaults to the shared tag', pairOf('.ledger-head') === 'Mío$0.00|Compartido$500.00|Anterior$3,000.00' && !!$('.tag.shared'), pairOf('.ledger-head'));
+  check('the card ledger has no running total', !$('.mv-bal') && $$('.ledger-cols span').map((e) => e.textContent).join() === 'Movimiento,Monto', $$('.ledger-cols span').map((e) => e.textContent).join());
+  await addMovement({ type: 'Gasto', amount: '99.50', category: 'Salidas', account: 'Tarjeta', mine: true });
+  await pick('Tarjeta');
+  check('own-tag expense is marked and counts on its own side', !!$('.tag.mine') && pairOf('.ledger-head') === 'Mío$99.50|Compartido$500.00|Anterior$3,000.00', pairOf('.ledger-head'));
+
+  await addMovement({ type: 'Transferencia', amount: '1000', account: 'Cuenta A', to: 'Tarjeta' });
+  await pick('Tarjeta');
+  check('paying the card from debit reduces debt, oldest first, not an expense', pairOf('.ledger-head') === 'Mío$99.50|Compartido$500.00|Anterior$2,000.00', pairOf('.ledger-head'));
+
+  await pick('Cuenta A');
+  const rowOf = (txt) => $$('.mv-row').find((r) => r.textContent.includes(txt));
+  click(rowOf('Comida')); const edit = await until(top, 'edit sheet');
+  setVal($('.amount-input', edit), '200'); click($('button[type=submit]', edit));
+  await closed(); await settle();
+  check('editing an old movement recalculates every later balance', $('.big-balance').textContent === '$150.00', $('.big-balance').textContent + ' ' + ledgerBalances().join());
+
+  click(rowOf('Salidas')); const del = await until(top, 'edit sheet 2');
+  click(byText('button', 'Eliminar movimiento', del)); const conf = await until(() => $$('.overlay.open').length === 2 && top(), 'confirm');
+  click(byText('button', 'Eliminar', conf)); await until(() => $$('.overlay.open').length === 1, 'confirm closed');
+  click(byText('button', '×', top())); await closed(); await settle();
+  check('deleting a movement recalculates (650 returned)', $('.big-balance').textContent === '$800.00', $('.big-balance').textContent);
+
+  // ---- loans: one ledger of what is owed ----
+  await goTab('Me deben');
+  check('the owed screen starts with nothing to receive', pairOf('.owed') === 'Compartido$0.00|Préstamos$0.00' && !!$('.empty'), pairOf('.owed'));
+  const addLoan = async ({ kind, amount, note, account }) => {
+    click(byText('button', kind, $('.loan-actions'))); const sh = await until(top, 'loan sheet');
+    setVal($('.amount-input', sh), amount); setVal($('input[placeholder^="Nota"]', sh), note || '');
+    if (account) click(byText('.chip', account, $('.chips[aria-label=Cuenta]', sh)));
+    click($('button[type=submit]', sh)); await settle();
+    const warn = byText('button', 'Sí, es otro'); if (warn) { click(warn); await settle(); }
+    await closed(); await settle();
+  };
+  await addLoan({ kind: 'Presté', amount: '900', note: 'mercado' });
+  check('a loan raises what is owed and shows the note first', pairOf('.owed').endsWith('Préstamos$900.00') && $('.mv-title').textContent === 'mercado' && $('.mv-bal').textContent === '$900.00', pairOf('.owed'));
+  await addLoan({ kind: 'Presté', amount: '300', note: 'taxi', account: 'Cuenta A' });
+  await addLoan({ kind: 'Me devolvieron', amount: '500', note: 'abono', account: 'Cuenta A' });
+  check('a repayment lowers it (900 + 300 - 500 = 700) and the saldo column runs', pairOf('.owed').endsWith('Préstamos$700.00') && $$('.mv-bal').map((e) => e.textContent).join() === '$700.00,$1,200.00,$900.00', $$('.mv-bal').map((e) => e.textContent).join());
+  check('loans can be shared as a statement', !!byText('button', 'Compartir estado'), '');
+  await goTab('Inicio');
+  const owedText = pairOf('.owed-line');
+  check('home shows Me deben with each kind apart, and loans moved cash/debit but are not spending', $('.owed-line').textContent.includes('Me deben') && owedText.endsWith('Préstamos$700.00') && stat('Efectivo') === '-$400.00' && stat('Débito') === '$1,000.00', [owedText, stat('Efectivo'), stat('Débito')].join(' '));
+  await goTab('Movimientos'); await pick('Efectivo');
+  const loanRow = $$('.mv-row').find((r) => r.textContent.includes('mercado'));
+  check('cash ledger shows the loan as a row with its saldo', !!loanRow && $('.small', loanRow).textContent === 'Préstamo' && $('.mv-bal', loanRow).textContent === '-$400.00', loanRow?.textContent);
+  click(loanRow); const ls = await until(top, 'loan edit');
+  check('tapping a loan in a ledger opens the loan editor, not the expense form', ls.textContent.includes('Presté') && !ls.textContent.includes('Transferencia'), ls.textContent.slice(0, 80));
+  click(byText('button', 'Eliminar', ls)); const lc = await until(() => $$('.overlay.open').length >= 1 && top()?.textContent.includes('recalcula') ? top() : null, 'loan delete confirm');
+  click(byText('button', 'Eliminar', lc)); await until(() => !$$('.overlay.open').some((o) => o.textContent.includes('recalcula')), 'confirm closed');
+  click(byText('button', '×', top())); await closed(); await settle();
+  await goTab('Me deben');
+  check('deleting a loan recalculates (700 - 900 = -200 owed to the user)', pairOf('.owed').endsWith('A tu favor$200.00'), pairOf('.owed'));
+
+  // ---- pay in installments (MSI) and the amount due per statement ----
+  await goTab('Inicio');
+  click($('.fab')); const ms = await until(top, 'msi sheet');
+  click(byText('.chip', 'Tarjeta', $('.chips[aria-label=Cuenta]', ms))); await settle();
+  setVal($('.amount-input', ms), '600'); setVal($('input[placeholder^="Nota"]', ms), 'compra a meses'); click(byText('.chip', 'Hogar', ms));
+  click(byText('.segmented button', 'A meses (MSI)', ms)); await settle();
+  check('installment form offers months and the first statement, and previews the monthly share', !!$('.chips[aria-label=Meses]', ms) && !!$('.chips[aria-label="Primer cobro"]', ms) && $('.sheet-text.small', ms).textContent.includes('$100.00') && $('.sheet-text.small', ms).textContent.includes('6 meses'), $('.sheet-text.small', ms)?.textContent);
+  click($('button[type=submit]', ms)); await closed(); await settle();
+
+  await goTab('Me deben');
+  check('Me deben offers receiving the shared money', !!byText('button', 'Me pagaron') && !!$('.shared-owed'), '');
+  await goTab('Inicio');
+  check('Home offers paying the card under what is due now', !!byText('.now button', 'Pagué la tarjeta') && pairOf('.now') === 'Anterior$2,000.00', pairOf('.now'));
+  const later = $('.fold[class*="fold-later"]');
+  check('later statements start folded', !!later && !later.open, '');
+  const laterRows = $$('button.row', later);
+  const dueRows = [$('.current-cut button.row'), ...laterRows];
+  check('Home lists the current cut and the 5 future monthly shares', laterRows.length === 5 && laterRows.every((r) => pairOf(r) === 'Mío$0.00|Compartido$100.00') && pairOf($('summary', later)) === 'Mío$0.00|Compartido$500.00', dueRows.map((r) => r?.textContent).join('|'));
+  click($('summary', later)); await settle();
+  click(byText('.tab', 'Movimientos')); await settle(); await goTab('Inicio');
+  check('what the user unfolds stays open', $('.fold[class*="fold-later"]').open);
+  const totalRow = $$('.total-row').find((r) => r.textContent.includes('Toda la deuda'));
+  check('own and shared debt are shown apart, without their sum', pairOf(totalRow) === 'Mío$99.50|Compartido$1,100.00|Anterior$2,000.00' && !$('#view').textContent.includes('$3,199.50'), pairOf(totalRow));
+  check('the current statement carries each side apart', pairOf(dueRows[0]) === 'Mío$99.50|Compartido$600.00' && dueRows[0].textContent.includes('En curso'), dueRows[0].textContent);
+
+  click($('.current-cut button.row')); await settle();
+  const stTitle = $$('h3.group-title').find((e) => e.textContent.startsWith('Corte'));
+  const stText = stTitle.nextElementSibling.textContent;
+  check('tapping a statement opens it with own and shared to pay, never added', pairOf(stTitle.nextElementSibling).startsWith('Mío$99.50|Compartido$600.00') && stText.includes('Por pagar') && !stText.includes('$699.50'), stText);
+  check('the statement shows the monthly share, not the whole purchase', $$('.mv-row').some((r) => r.textContent.includes('Mensualidad 1 de 6') && r.textContent.includes('$100.00')) && !$$('.mv-row').some((r) => r.textContent.includes('$600.00')), $$('.mv-row').map((r) => r.textContent).join('|'));
+  click(byText('.segmented button', 'Mío')); await settle();
+  check('the Mío filter keeps only own charges and totals them', $$('.mv-row').length === 1 && $$('.mv-row')[0].textContent.includes('$99.50') && $('.group').textContent.includes('Por pagar$99.50') && !$('.group').textContent.includes('Total Mío'), $('.group').textContent + ' ' + $$('.mv-row').map((r) => r.textContent).join('|'));
+  check('the Mío tab header shows only the own debt', pairOf('.ledger-head') === 'Mío$99.50', pairOf('.ledger-head'));
+  check('the add button sits inside the bar, covering no amount', addButtonClear());
+  click(byText('.segmented button', 'Todos')); await settle();
+  const sel = $('.filters select'); setVal(sel, 'all'); await settle();
+  check('"Todos los periodos" brings back the running ledger with the whole purchase and its MSI chip', $$('.mv-row').some((r) => r.textContent.includes('$600.00') && r.textContent.includes('6 MSI')) && $$('.ledger-cols span').at(-1).textContent === 'Monto', '');
+  check('account tabs are visible for card, debit and cash', $$('.switch .chip').map((c) => c.textContent).sort().join() === 'Cuenta A,Efectivo,Tarjeta', $$('.switch .chip').map((c) => c.textContent).join());
+  await pick('Cuenta A');
+  check('debit has the period filter and the Compartido/Mío tag filter', !!$('.filters select') && !!$('.filters .segmented'), '');
+  const dsel = $('.filters select'); setVal(dsel, $$('option', dsel)[1].value); await settle();
+  check('a period of the debit account lists its movements with saldo and a summary', $$('.mv-row').length > 0 && $('.group').textContent.includes('Entró'), $('.group')?.textContent);
+  setVal($('.filters select'), 'all'); await settle();
+
+  // cuadre: bank value higher than the app -> register the difference -> it matches -> Home remembers it
+  const appBal = Number($('.big-balance').textContent.replace(/[$,]/g, ''));
+  check('the reconcile button no longer sits in Movimientos', !byText('button', 'Cuadrar con el banco'));
+  await goTab('Ajustes');
+  click(cuadreRow('Cuenta A')); const cq = await until(top, 'cuadre sheet'); await settle();
+  setVal($('input.amount-input', cq), (appBal + 10).toFixed(2)); await settle();
+  check('cuadre says the bank has more than the app', cq.textContent.includes('$10.00 más que la app'), cq.textContent.slice(0, 200));
+  click(byText('button', 'Registrar la diferencia ($10.00)', cq)); await closed(); await settle();
+  await goTab('Movimientos'); await pick('Cuenta A');
+  check('the difference is a normal movement and the balance now equals the bank', $$('.mv-row').some((r) => r.textContent.includes('Diferencia sin identificar')) && Number($('.big-balance').textContent.replace(/[$,]/g, '')) === appBal + 10, $('.big-balance').textContent);
+  await goTab('Ajustes');
+  click(cuadreRow('Cuenta A')); const cq2 = await until(top, 'cuadre sheet 2'); await settle();
+  setVal($('input.amount-input', cq2), (appBal + 10).toFixed(2)); await settle();
+  check('cuadre now says it matches', cq2.textContent.includes('Cuadra: la app y el banco dicen lo mismo'), cq2.textContent.slice(0, 200));
+  click(byText('button', 'Guardar revisión', cq2)); await closed(); await settle();
+  await goTab('Ajustes');
+  check('Ajustes shows when each account last matched', cuadreRow('Cuenta A').textContent.includes('Cuadró el') && cuadreRow('Efectivo').textContent.includes('Sin cuadrar'), $$('.cuadre-row').map((r) => r.textContent).join('|'));
+  await goTab('Movimientos');
+
+  // duplicate guard: the same amount, day and account asks before saving a second time
+  const quick = async () => { click($('.fab')); const q = await until(top, 'quick sheet'); setVal($('.amount-input', q), '77.77'); setVal($('input[placeholder^="Nota"]', q), 'prueba duplicado'); return q; };
+  const q1 = await quick(); click($('button[type=submit]', q1)); await closed(); await settle();
+  const q2 = await quick(); click($('button[type=submit]', q2)); await settle();
+  const dupBtn = await until(() => byText('button', 'Sí, es otro'), 'duplicate warning');
+  check('saving the same movement twice asks first, naming amount and note', document.body.textContent.includes('¿Ya lo registraste?') && document.body.textContent.includes('$77.77') && document.body.textContent.includes('prueba duplicado'), '');
+  click(byText('button', 'Cancelar')); await settle();
+  check('cancelling the warning saves nothing', $$('.mv-row').filter((r) => r.textContent.includes('$77.77')).length === 1, '');
+  click($('button[type=submit]', q2)); await settle(); click(await until(() => byText('button', 'Sí, es otro'), 'duplicate warning 2')); await closed(); await settle();
+  check('confirming "es otro" saves the second one', $$('.mv-row').filter((r) => r.textContent.includes('$77.77')).length === 2, '');
+
+  // validation messages
+  click($('.fab')); const v = await until(top, 'validation sheet');
+  click($('button[type=submit]', v)); await settle();
+  check('empty amount is rejected with a clear message', $('.form-error', v).textContent === 'Escribe un monto mayor a cero', $('.form-error', v).textContent);
+  setVal($('.amount-input', v), 'abc'); click($('button[type=submit]', v)); await settle();
+  check('garbage amount is rejected', $('.form-error', v).textContent === 'El monto no es válido', $('.form-error', v).textContent);
+  click(byText('button', '×', v)); await closed();
+
+  // persistence across reload of the data layer
+  const dbs = await indexedDB.databases();
+  check('data lives in IndexedDB', dbs.some((d) => d.name === 'lumet' && d.version === 2), JSON.stringify(dbs));
+
+  await goTab('Ajustes');
+  const folds = $$('details.fold[class*="fold-settings"]');
+  check('settings is three folded sections', folds.length === 3 && folds.map((f) => $('summary .acc-name span', f).textContent).join() === 'Tarjeta y previstos,Respaldo y nube,Avanzado', folds.map((f) => f.querySelector('summary').textContent).join('|'));
+  check('settings lists accounts and categories',$$('.group-title').map((e) => e.textContent).includes('Categorías de gasto') && !!byText('.row', 'Comida'), '');
+  check('settings offers the encrypted cloud backup when not connected', $$('.group-title').some((e) => e.textContent === 'Respaldo en la nube') && !!byText('.row', 'Activar respaldo en la nube'), '');
+  click(byText('.row', 'Activar respaldo en la nube')); const cl = await until(top, 'cloud sheet'); await settle();
+  check('the cloud sheet warns about losing the passphrase', cl.textContent.includes('no se puede recuperar'), cl.textContent.slice(0, 120));
+  click($('button[type=submit]', cl)); await settle();
+  check('connecting without data is refused with a clear message (no network call)', $('.form-error', cl).textContent === 'Escribe tu correo y tu contraseña', $('.form-error', cl).textContent);
+  click($('.sheet-x', cl)); await settle();
+  check('settings has the Excel export and the upcoming-expenses list', !!byText('.row', 'Exportar Excel del último corte') && $$('.group-title').some((e) => e.textContent === 'Gastos previstos') && !!byText('.row', 'Agregar gasto previsto'), '');
+  click(byText('.row', 'Agregar gasto previsto')); const up = await until(top, 'upcoming sheet'); await settle();
+  click(byText('button', 'Guardar', up)); await settle();
+  check('an upcoming expense needs a name', $('.form-error', up).textContent === 'Escribe un nombre', $('.form-error', up).textContent);
+  setVal($('input[aria-label=Nombre]', up), 'Servicio de prueba'); setVal($('input[aria-label=Monto]', up), '150'); setVal($('input[aria-label="Día aproximado"]', up), '15');
+  click(byText('button', 'Guardar', up)); await closed(); await settle();
+  check('the upcoming expense is listed with amount and account', $$('.row').some((r) => r.textContent.includes('Servicio de prueba') && r.textContent.includes('$150.00') && r.textContent.includes('Débito')), '');
+  check('build stamp is visible', /build \d{12}/.test(document.body.textContent), '');
+  if (location.search.includes('shots')) {
+    const shot = (name) => fetch('http://localhost:5174/s/' + name + '?' + encodeURIComponent(document.getElementById('app').outerHTML + $$('.overlay').map((o) => o.outerHTML).join('')), { mode: 'no-cors' });
+    await goTab('Inicio'); await shot('home');
+    click($$('button.due-row')[0]); await settle(); await shot('statement');
+    await goTab('Movimientos'); await pick('Cuenta A'); await shot('movements');
+    await pick('Tarjeta'); await shot('card');
+    await goTab('Me deben'); await shot('loans');
+    click($('.fab')); const q = await until(top, 'quick'); setVal($('.amount-input', q), '320'); await sleep(200); await shot('quick');
+    click(byText('button', '×', q)); await closed();
+    await goTab('Ajustes'); await shot('settings');
+  }
+  // ---- importing a file: add to my data (safe) vs replace everything ----
+  await goTab('Ajustes');
+  const pickFile = async (data) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([JSON.stringify({ app: 'lumet', formatVersion: 1, schemaVersion: 2, exportedAt: '2026-10-27T12:00:00.000Z', data })], 'x.json', { type: 'application/json' }));
+    const input = $('input[type=file]'); input.files = dt.files; input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const hasAccountRow = (name) => $$('.row').some((r) => r.textContent.startsWith(name));
+  const importable = { accounts: [{ id: 'imp-acc', name: 'Importada', kind: 'debit', openingBalance: 1000, sortOrder: 9 }], movements: [{ id: 'imp-m1', type: 'expense', accountId: 'imp-acc', amount: 250, date: '2026-10-20', order: 1, note: 'prueba', createdAt: '2026-10-20T00:00:00.000Z' }] };
+
+  await pickFile(importable); let isheet = await until(top, 'import sheet');
+  check('import sheet offers to add, says what is new, and warns nothing is deleted', isheet.textContent.includes('1 cuenta, 1 movimiento') && !!byText('button', 'Agregar a mis datos', isheet) && isheet.textContent.includes('No borra nada'), isheet.textContent);
+  click(byText('button', 'Agregar a mis datos', isheet)); await closed(); await settle();
+  check('adding keeps existing accounts and adds the new one', hasAccountRow('Importada') && hasAccountRow('Cuenta A') && hasAccountRow('Tarjeta'), $$('.row').map((r) => r.textContent).join('|'));
+
+  await pickFile(importable); isheet = await until(top, 'import sheet 2');
+  check('importing the same file again has nothing new (button disabled)', isheet.textContent.includes('No trae nada nuevo') && byText('button', 'Agregar a mis datos', isheet).disabled, isheet.textContent);
+  click(byText('button', 'Cancelar', isheet)); await closed();
+
+  await pickFile({ accounts: [{ id: 'only-acc', name: 'Solo esta', kind: 'cash', openingBalance: 0, sortOrder: 1 }] }); isheet = await until(top, 'import sheet 3');
+  click(byText('button', 'Reemplazar todo…', isheet)); const rconf = await until(() => (top()?.textContent.includes('borra TODOS') ? top() : null), 'replace confirm');
+  check('replace asks a second, explicit confirmation', rconf.textContent.includes('borra TODOS'), rconf.textContent);
+  click(byText('button', 'Sí, reemplazar mis datos', rconf)); await until(() => $$('.overlay.open').length === 0, 'replace done'); await settle();
+  check('replace leaves only what the file has', hasAccountRow('Solo esta') && !hasAccountRow('Cuenta A') && !hasAccountRow('Importada'), $$('.row').map((r) => r.textContent).join('|'));
+  lines.push('DONE'); send();
+} catch (e) {
+  lines.push('FAIL exception ' + (e.stack || e)); lines.push('DOM: ' + ($$('.overlay.open').at(-1)?.outerHTML || document.body.innerHTML).slice(0, 1800)); lines.push('DONE'); send();
+}
+</script></body></html>

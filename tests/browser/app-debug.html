@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>lumet debug</title></head>
+<body><div id="app"></div>
+<script type="module">
+// Dev-only: runs the real app and reports errors/DOM size to a logger on :5174 (see smoke.html).
+const log = [];
+const send = () => fetch('http://localhost:5174/r?' + encodeURIComponent(log.join('\n')), { mode: 'no-cors' }).catch(() => {});
+window.addEventListener('error', (e) => { log.push('ERROR ' + e.message + ' @' + e.filename + ':' + e.lineno); send(); });
+window.addEventListener('unhandledrejection', (e) => { log.push('REJECT ' + (e.reason && e.reason.stack || e.reason)); send(); });
+log.push('start'); send();
+// Keeps virtual time ticking so headless screenshots wait for async startup.
+if (location.search.includes('tick')) { let n = 0; const t = setInterval(() => { if (++n > 120) clearInterval(t); }, 50); }
+try { await import('/src/main.ts'); log.push('imported'); } catch (e) { log.push('IMPORT FAIL ' + (e.stack || e)); }
+for (const ms of [1000, 3000]) {
+  await new Promise((r) => setTimeout(r, ms));
+  log.push(`t+${ms}: app.innerHTML=${document.getElementById('app').innerHTML.length}`);
+  send();
+}
+if (location.search.includes('html')) {
+  await fetch('http://localhost:5174/r?' + encodeURIComponent(document.getElementById('app').innerHTML), { mode: 'no-cors' }).catch(() => {});
+}
+</script></body></html>

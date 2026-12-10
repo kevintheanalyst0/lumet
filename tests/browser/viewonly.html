@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>lumet view-only</title></head>
+<body><div id="app"></div>
+<script type="module">
+// View-only mode, driven through the real UI against a fake cloud. All data is synthetic.
+// The app restarts itself after connecting, so the page runs twice and carries its results across.
+const second = sessionStorage.getItem('viewonly-test') === '1';
+const lines = JSON.parse(sessionStorage.getItem('viewonly-lines') ?? '[]');
+const send = () => fetch('http://localhost:5174/r?' + encodeURIComponent(lines.join('\n')), { mode: 'no-cors' }).catch(() => {});
+const check = (name, ok, extra = '') => { lines.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' ' + extra}`); sessionStorage.setItem('viewonly-lines', JSON.stringify(lines)); send(); };
+const finish = () => { sessionStorage.clear(); lines.push('DONE'); send(); };
+window.addEventListener('error', (e) => { lines.push('FAIL error ' + e.message); send(); });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, what, ms = 8000) => { const t = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t > ms) throw new Error('timeout: ' + what); await sleep(40); } };
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const byText = (s, text, root = document) => $$(s, root).find((e) => e.textContent.trim() === text);
+const top = () => $$('.overlay.open').at(-1);
+const setVal = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+const stat = (label) => $$('.stat').find((e) => e.querySelector('.stat-label')?.textContent === label)?.querySelector('.stat-value')?.textContent;
+
+try {
+  if (!second) { localStorage.clear(); sessionStorage.clear(); }
+  const { buildPayload } = await import('/src/data/cloud-sync.ts');
+  const { encryptText } = await import('/src/data/crypto.ts');
+  const { MemoryDatabase } = await import('/src/data/memory.ts');
+  const repo = await import('/src/domain/repo.ts');
+
+  const phone = new MemoryDatabase();
+  await repo.ensureDefaults(phone);
+  const account = (id, name, kind, openingBalance, sortOrder) => phone.put('accounts', { id, name, kind, openingBalance, sortOrder });
+  await account('d', 'Cuenta A', 'debit', 100000, 1);
+  await account('c', 'Tarjeta', 'credit', 0, 2);
+  const move = (id, amount) => phone.put('movements', { id, order: 1, createdAt: '2026-01-01T00:00:00Z', type: 'expense', accountId: 'd', amount, date: '2026-01-05', note: 'Dato de prueba' });
+  await move('m1', 2500);
+  const upload = async (updated_at) => ({ payload: await encryptText(buildPayload(await phone.snapshot(), new Date()), 'frase-de-prueba'), updated_at });
+  let cloud = await upload('2026-01-05T12:00:00Z');
+
+  let writes = 0;
+  // Pretend to be a computer with a mouse.
+  const media = window.matchMedia.bind(window);
+  window.matchMedia = (q) => (q === '(hover: hover) and (pointer: fine)' ? { matches: true } : media(q));
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (url, init = {}) => {
+    const u = String(url);
+    if (!u.includes('supabase.co')) return realFetch(url, init);
+    const json = (body) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+    if (u.includes('/auth/')) return json({ access_token: 'a', refresh_token: 'r', expires_in: 3600, user: { id: 'u' } });
+    if ((init.method ?? 'GET') !== 'GET') { writes++; return json({}); }
+    return json([cloud]);
+  };
+
+  await import('/src/main.ts');
+  if (!second) {
+    await until(() => byText('button', 'Agregar cuenta'), 'empty state');
+    byText('.tab', 'Ajustes').click();
+    (await until(() => byText('button', 'Activar respaldo en la nube'), 'cloud button')).click();
+    const sheet = await until(top, 'cloud sheet');
+    setVal($('input[type=email]', sheet), 'owner@example.test');
+    const pw = $$('input[type=password]', sheet);
+    setVal(pw[0], 'secret-password'); setVal(pw[1], 'frase-de-prueba');
+    check('a computer is only offered view-only', pw.length === 2 && !byText('button', 'Conectar', sheet) && !!byText('button', 'Conectar solo para consultar', sheet));
+    sessionStorage.setItem('viewonly-test', '1');
+    $('form', sheet).requestSubmit(); // what pressing Enter does
+    await sleep(7000);
+    throw new Error('the app did not restart after connecting');
+  }
+
+  await until(() => $('.view-only'), 'view-only banner');
+  check('connects as view-only, restarts and shows the banner', $('.view-only').textContent.includes('Solo consulta'));
+  byText('.tab', 'Ajustes').click();
+  await until(() => byText('span', 'Solo consulta'), 'settings card');
+  check('settings hide import and upload', !byText('button', 'Importar respaldo') && !byText('button', 'Subir ahora'));
+  check('the Excel export is still offered', !!byText('button', 'Exportar Excel del último corte') && !!byText('button', 'Exportar respaldo'));
+
+  byText('.tab', 'Inicio').click();
+  await until(() => stat('Débito'), 'home');
+  check('shows the phone data', stat('Débito') === '$975.00', stat('Débito'));
+  check('no add button', $('.fab').hidden === true);
+
+  await move('m2', 7500);
+  cloud = await upload('2026-01-06T12:00:00Z');
+  byText('button', 'Actualizar', $('.view-only')).click();
+  await until(() => stat('Débito') === '$900.00', 'refresh');
+  check('refresh brings the newer phone copy', true);
+
+  byText('.tab', 'Movimientos').click();
+  // The synthetic movements are old: look at every period, not only the one in progress.
+  const periods = await until(() => $('select[aria-label=Periodo]'), 'period select');
+  setVal(periods, 'all');
+  const row = await until(() => $('.mv-row'), 'a movement');
+  row.click();
+  const edit = await until(top, 'edit sheet');
+  $('button[type=submit]', edit).click();
+  await until(() => document.body.textContent.includes('Solo consulta: los cambios se hacen en el teléfono'), 'refusal message');
+  check('an edit is refused with an explanation', true);
+  await sleep(6500); // longer than the upload debounce
+  check('nothing was ever written to the cloud', writes === 0, String(writes));
+  finish();
+} catch (e) {
+  lines.push('FAIL ' + (e.stack || e)); finish();
+}
+</script>
+</body></html>

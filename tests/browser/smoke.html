@@ -1,0 +1,97 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>lumet smoke</title></head>
+<body><pre id="out">running</pre>
+<script type="module">
+// Manual real-browser check of IndexedDbDatabase (unit tests can only cover MemoryDatabase).
+// Run: pnpm dev, open /tests/browser/smoke.html. Every line must start with PASS.
+const lines = [];
+const show = () => {
+  document.getElementById('out').textContent = lines.join('\n');
+  // Optional: if a logger listens on :5174 (headless runs), mirror the result there.
+  fetch('http://localhost:5174/r?' + encodeURIComponent(lines.join('\n')), { mode: 'no-cors' }).catch(() => {});
+};
+lines.push('INFO started'); show();
+window.addEventListener('unhandledrejection', (e) => { lines.push('FAIL unhandledrejection ' + e.reason); show(); });
+let IndexedDbDatabase, UnknownCollectionError, buildBackup, markBackupDone, parseBackup, restoreBackup, serializeBackup, getLastBackupAt, DEFAULT_SETTINGS, loadSettings, saveSettings;
+try {
+  ({ IndexedDbDatabase } = await import('/src/data/indexeddb.ts'));
+  ({ UnknownCollectionError } = await import('/src/data/database.ts'));
+  ({ buildBackup, markBackupDone, parseBackup, restoreBackup, serializeBackup, getLastBackupAt } = await import('/src/data/backup.ts'));
+  ({ DEFAULT_SETTINGS, loadSettings, saveSettings } = await import('/src/data/settings.ts'));
+} catch (e) { lines.push('FAIL import ' + e); show(); document.title = 'SMOKE-FAIL'; }
+
+const check = (name, ok) => lines.push(`${ok ? 'PASS' : 'FAIL'} ${name}`);
+const fresh = async () => IndexedDbDatabase.open('lumet-smoke-' + crypto.randomUUID());
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+try {
+  const db = await fresh();
+  await db.put('meta', { id: 'a', n: 1 });
+  await db.put('meta', { id: 'b', n: 2 });
+  check('put/get', eq(await db.get('meta', 'a'), { id: 'a', n: 1 }));
+  check('getAll', (await db.getAll('meta')).length === 2);
+  await db.put('meta', { id: 'a', n: 9 });
+  check('put overwrites by id', (await db.get('meta', 'a')).n === 9);
+  await db.delete('meta', 'a');
+  check('delete', (await db.get('meta', 'a')) === undefined);
+
+  let unknown = false;
+  try { await db.getAll('nope'); } catch (e) { unknown = e instanceof UnknownCollectionError; }
+  check('unknown collection rejected', unknown);
+
+  const src = await fresh();
+  await src.put('meta', { id: 'x', v: [1, 2, 3] });
+  await saveSettings(src, { ...DEFAULT_SETTINGS, cutDay: 5, sharedTagName: 'Hogar' });
+  const snap = await src.snapshot();
+  const dst = await fresh();
+  await dst.put('meta', { id: 'stale' });
+  await dst.replaceAll(snap);
+  check('snapshot -> replaceAll round trip', eq(await dst.snapshot(), snap));
+  check('replaceAll removed stale data', (await dst.get('meta', 'stale')) === undefined);
+
+  const keep = await fresh();
+  await keep.put('meta', { id: 'keep' });
+  let rejected = false;
+  try { await keep.replaceAll({ meta: [], bogus: [] }); } catch (e) { rejected = e instanceof UnknownCollectionError; }
+  check('replaceAll with unknown collection rejected', rejected);
+  check('...and left data untouched', (await keep.get('meta', 'keep'))?.id === 'keep');
+
+  const s = await loadSettings(await fresh());
+  check('settings defaults on empty db', eq(s, DEFAULT_SETTINGS));
+
+  const now = new Date('2026-10-27T18:00:00Z');
+  const file = await buildBackup(src, now);
+  const text = serializeBackup(file);
+  await markBackupDone(src, file);
+  const target = await fresh();
+  await restoreBackup(target, parseBackup(text));
+  check('backup export/import identical', eq(await target.snapshot(), await src.snapshot()));
+  check('last backup date restored', (await getLastBackupAt(target))?.toISOString() === now.toISOString());
+
+  // Upgrade path: a device that already has the v1 database (settings + meta) must keep its data and gain the new stores.
+  const upgName = 'lumet-upg-' + crypto.randomUUID();
+  await new Promise((resolve, reject) => {
+    const req = indexedDB.open(upgName, 1);
+    req.onupgradeneeded = () => { req.result.createObjectStore('settings', { keyPath: 'id' }); req.result.createObjectStore('meta', { keyPath: 'id' }); };
+    req.onsuccess = () => {
+      const tx = req.result.transaction('settings', 'readwrite');
+      tx.objectStore('settings').put({ id: 'settings', cutDay: 17 });
+      tx.oncomplete = () => { req.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+    req.onerror = () => reject(req.error);
+  });
+  const upgraded = await IndexedDbDatabase.open(upgName);
+  check('v1 -> v2 upgrade keeps old data', (await upgraded.get('settings', 'settings'))?.cutDay === 17);
+  check('v1 -> v2 upgrade adds the new collections', eq((await upgraded.getAll('accounts')), []) && eq(await upgraded.getAll('movements'), []) && eq(await upgraded.getAll('categories'), []));
+  const verReq = await new Promise((res) => { const r = indexedDB.open(upgName); r.onsuccess = () => { const v = r.result.version; r.result.close(); res(v); }; });
+  check('database version is now 2', verReq === 2);
+
+  const persisted = navigator.storage?.persist ? 'api-present' : 'no-api';
+  lines.push('INFO storage.persist ' + persisted);
+} catch (e) {
+  lines.push('FAIL exception ' + (e && e.stack || e));
+}
+show();
+document.title = lines.some((l) => l.startsWith('FAIL')) ? 'SMOKE-FAIL' : 'SMOKE-OK';
+</script></body></html>
