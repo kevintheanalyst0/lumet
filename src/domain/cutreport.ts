@@ -1,6 +1,6 @@
 // What the monthly workbook says, as plain data: one statement cut seen from the user's side. Pure functions.
-// Rules (tested): only what is still pending; shared items merge every account that paid them;
-// "own" is only the card items still to be paid; repaid loans disappear (repayments settle the oldest loans first).
+// Rules (tested): shared items merge every account that paid them; "own" lists the card items of the cut, paid or
+// not (what is already covered is taken off below them), so a past cut reads like the current one; repaid loans disappear (repayments settle the oldest loans first).
 import { addDays, type ISODate } from '../lib/date';
 import { ZERO, add, cents, sum, type Cents } from '../lib/money';
 import type { Settings } from '../data/settings';
@@ -65,6 +65,14 @@ function installmentLabel(base: string, names: string[], dates: ISODate[]): stri
   return `${base}: ${uniq.join(' y ')}, mensualidades ${months}`;
 }
 
+/** Cuts that can be exported, newest first: the last closed one, and every earlier one with card or shared items. */
+export function exportableCuts(accounts: readonly Account[], movements: readonly Movement[], cfg: { cutDay: number; payDay: number }, today: ISODate): ISODate[] {
+  const latest = latestClosedCut(today, cfg.cutDay);
+  const cards = accounts.filter((a) => a.kind === 'credit' && !a.archived).flatMap((a) => cardDues(a, movements, cfg, today).periods);
+  const withItems = [...cards, ...sharedLedger(accounts, movements, cfg, today).periods].filter((p) => p.items.length > 0).map((p) => p.period.end);
+  return [...new Set([latest, ...withItems.filter((end) => end <= latest)])].sort().reverse();
+}
+
 export function cutReport(input: CutInput, end: ISODate, today: ISODate): CutReport {
   const { accounts, movements, categories, settings } = input;
   const cfg = { cutDay: settings.cutDay, payDay: settings.payDay };
@@ -93,7 +101,7 @@ export function cutReport(input: CutInput, end: ISODate, today: ISODate): CutRep
     if (left > 0) loanItems.push({ date: r.movement.date, concept: r.movement.note || 'Préstamo', amount: cents(left) });
   }
 
-  // Own: card items of this cut still to be paid, plus own upcoming installments. Nothing already paid.
+  // Own: card items of this cut, plus own upcoming installments.
   const credits = accounts.filter((a) => a.kind === 'credit' && !a.archived);
   const dues = credits.map((a) => cardDues(a, movements, cfg, today));
   const isOwn = (m: Movement) => m.tag !== 'shared';
@@ -103,7 +111,7 @@ export function cutReport(input: CutInput, end: ISODate, today: ISODate): CutRep
   const ownMsiNames: string[] = [];
   for (const d of dues) {
     const cut = d.periods.find((p) => p.period.end === end);
-    if (cut && cut.pending > 0) {
+    if (cut) {
       for (const i of cut.items) {
         if (i.kind === 'credit' || !isOwn(i.movement)) continue;
         ownItems.push({ date: i.date, concept: i.kind === 'installment' ? `${what(i.movement)} (mensualidad ${i.index} de ${i.of})` : what(i.movement), amount: i.amount });

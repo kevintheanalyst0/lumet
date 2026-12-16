@@ -106,15 +106,18 @@ describe('workbook rules', () => {
     for (const r of [settled, partial, report()]) expect(r.loans.items.every((l) => l.amount > 0)).toBe(true);
   });
 
-  it('own table: only still-pending card items, never debit movements; a paid statement leaves nothing', () => {
+  it('own table: card items of the cut, never debit movements; a paid statement still lists them, with nothing to pay', () => {
     const r = report();
     expect(r.mine.items.map((i) => i.concept)).toEqual(['Suscripción A']);
     expect(r.mine.total).toBe(peso(99));
     const dueAll = r.cardDue;
     const paid = cutReport(input([...base(), mv({ type: 'transfer', accountId: 'deb', toAccountId: 'card', amount: dueAll, date: '2026-12-12' })]), END, TODAY);
-    expect(paid.mine.items).toEqual([]);
+    expect(paid.mine.items).toEqual(r.mine.items);
+    expect(paid.mine.pending).toBe(0);
+    expect(paid.mine.covered).toBe(paid.mine.total);
     const wb = buildCutWorkbook(paid, tags);
-    expect(texts(wb.sheets)).toContain('Sin pendientes');
+    expect(texts(wb.sheets)).toContain('Suscripción A');
+    expect(texts(wb.sheets)).toContain('Ya cubierto con abonos');
   });
 
   it('own pending takes off what was already paid to the card, in both sheets, and adds up to the bank figure', () => {

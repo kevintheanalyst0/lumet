@@ -26,8 +26,10 @@ import { fold } from '../fold';
 import { openUpcomingSheet } from '../sheets/upcoming';
 import { deliverBlob } from '../deliver';
 import { exportCut } from '../export-cut';
-import { latestClosedCut } from '../../domain/cutreport';
-import { toISODate } from '../../lib/date';
+import { exportableCuts } from '../../domain/cutreport';
+import { periodByEnd } from '../../domain/periods';
+import { fromISODate, toISODate } from '../../lib/date';
+import { select } from '../controls';
 import { formatAmount } from '../../lib/money';
 import { loadCreds } from '../../data/cloud';
 import { ReadOnlyError } from '../../data/readonly';
@@ -189,6 +191,16 @@ export async function settingsScreen(ctx: AppContext): Promise<HTMLElement> {
     ),
     h('p', { class: 'footnote' }, 'Salen en la hoja Resumen del Excel como lo que esperas gastar el próximo mes.'),
     ], false);
+  const cutCfg = { cutDay: ctx.settings.cutDay, payDay: ctx.settings.payDay };
+  const cuts = exportableCuts(ctx.data.accounts, ctx.data.movements, cutCfg, toISODate(new Date()));
+  let excelCut = cuts[0]!;
+  const day = (iso: string) => fromISODate(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
+  const cutSelect = select(
+    cuts.map((end) => ({ value: end, label: `${day(periodByEnd(end, cutCfg).start)} – ${day(end)} ${end.slice(0, 4)}` })),
+    excelCut,
+    (v) => { excelCut = v; },
+    'Periodo del Excel',
+  );
   const backupFold = fold('settings-backup',
     [h('span', { class: 'acc-name' }, h('span', {}, 'Respaldo y nube'), h('span', { class: 'muted small' }, 'Excel, copias y respaldo en la nube'))],
     [
@@ -197,7 +209,8 @@ export async function settingsScreen(ctx: AppContext): Promise<HTMLElement> {
       'div',
       { class: 'group' },
       h('div', { class: 'row static' }, h('span', {}, 'Último respaldo'), h('span', { class: 'muted' }, last ? formatDate(last) : 'Nunca')),
-      h('button', { class: 'row action', onclick: () => void exportCut(ctx, latestClosedCut(toISODate(new Date()), ctx.settings.cutDay)) }, 'Exportar Excel del último corte'),
+      h('label', { class: 'row static' }, h('span', {}, 'Periodo'), cutSelect),
+      h('button', { class: 'row action', onclick: () => void exportCut(ctx, excelCut) }, 'Exportar Excel'),
       h('button', { class: 'row action', onclick: exportBackup }, 'Exportar respaldo'),
       loadCreds()?.readOnly ? null : h('button', { class: 'row action', onclick: () => picker.click() }, 'Importar respaldo'),
     ),

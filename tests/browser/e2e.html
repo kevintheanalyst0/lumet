@@ -179,19 +179,15 @@ try {
   check('Me deben offers receiving the shared money', !!byText('button', 'Me pagaron') && !!$('.shared-owed'), '');
   await goTab('Inicio');
   check('Home offers paying the card under what is due now', !!byText('.now button', 'Pagué la tarjeta') && pairOf('.now') === 'Anterior$2,000.00', pairOf('.now'));
-  const later = $('.fold[class*="fold-later"]');
-  check('later statements start folded', !!later && !later.open, '');
-  const laterRows = $$('button.row', later);
-  const dueRows = [$('.current-cut button.row'), ...laterRows];
-  check('Home lists the current cut and the 5 future monthly shares', laterRows.length === 5 && laterRows.every((r) => pairOf(r) === 'Mío$0.00|Compartido$100.00') && pairOf($('summary', later)) === 'Mío$0.00|Compartido$500.00', dueRows.map((r) => r?.textContent).join('|'));
-  click($('summary', later)); await settle();
-  click(byText('.tab', 'Movimientos')); await settle(); await goTab('Inicio');
-  check('what the user unfolds stays open', $('.fold[class*="fold-later"]').open);
+  check('Home has no statement or later sections', !$('.current-cut') && !$('.expected') && !$('.fold'), $('#view').textContent);
   const totalRow = $$('.total-row').find((r) => r.textContent.includes('Toda la deuda'));
-  check('own and shared debt are shown apart, without their sum', pairOf(totalRow) === 'Mío$99.50|Compartido$1,100.00|Anterior$2,000.00' && !$('#view').textContent.includes('$3,199.50'), pairOf(totalRow));
-  check('the current statement carries each side apart', pairOf(dueRows[0]) === 'Mío$99.50|Compartido$600.00' && dueRows[0].textContent.includes('En curso'), dueRows[0].textContent);
+  check('the debt shows each side and the card total', pairOf(totalRow) === 'Mío$99.50|Compartido$1,100.00|Anterior$2,000.00|Total$3,199.50', pairOf(totalRow));
 
-  click($('.current-cut button.row')); await settle();
+  await goTab('Movimientos');
+  const card = byText('.chip', 'Tarjeta'); if (card) { click(card); await settle(); }
+  const period = $('select[aria-label=Periodo]');
+  period.value = $$('option', period).find((o) => o.textContent.includes('en curso')).value;
+  period.dispatchEvent(new Event('change', { bubbles: true })); await settle();
   const stTitle = $$('h3.group-title').find((e) => e.textContent.startsWith('Corte'));
   const stText = stTitle.nextElementSibling.textContent;
   check('tapping a statement opens it with own and shared to pay, never added', pairOf(stTitle.nextElementSibling).startsWith('Mío$99.50|Compartido$600.00') && stText.includes('Por pagar') && !stText.includes('$699.50'), stText);
@@ -262,7 +258,7 @@ try {
   click($('button[type=submit]', cl)); await settle();
   check('connecting without data is refused with a clear message (no network call)', $('.form-error', cl).textContent === 'Escribe tu correo y tu contraseña', $('.form-error', cl).textContent);
   click($('.sheet-x', cl)); await settle();
-  check('settings has the Excel export and the upcoming-expenses list', !!byText('.row', 'Exportar Excel del último corte') && $$('.group-title').some((e) => e.textContent === 'Gastos previstos') && !!byText('.row', 'Agregar gasto previsto'), '');
+  check('settings has the Excel export and the upcoming-expenses list', !!byText('.row', 'Exportar Excel') && !!$('select[aria-label="Periodo del Excel"]') && $$('.group-title').some((e) => e.textContent === 'Gastos previstos') && !!byText('.row', 'Agregar gasto previsto'), '');
   click(byText('.row', 'Agregar gasto previsto')); const up = await until(top, 'upcoming sheet'); await settle();
   click(byText('button', 'Guardar', up)); await settle();
   check('an upcoming expense needs a name', $('.form-error', up).textContent === 'Escribe un nombre', $('.form-error', up).textContent);
@@ -273,7 +269,7 @@ try {
   if (location.search.includes('shots')) {
     const shot = (name) => fetch('http://localhost:5174/s/' + name + '?' + encodeURIComponent(document.getElementById('app').outerHTML + $$('.overlay').map((o) => o.outerHTML).join('')), { mode: 'no-cors' });
     await goTab('Inicio'); await shot('home');
-    click($$('button.due-row')[0]); await settle(); await shot('statement');
+    click(byText('.tab', 'Movimientos')); await settle(); await shot('statement');
     await goTab('Movimientos'); await pick('Cuenta A'); await shot('movements');
     await pick('Tarjeta'); await shot('card');
     await goTab('Me deben'); await shot('loans');

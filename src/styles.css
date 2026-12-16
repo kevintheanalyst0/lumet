@@ -230,6 +230,7 @@ button { cursor: pointer; }
 .sheet-text.small { font-size: 13px; margin: 8px 0 0; }
 .late { color: var(--danger); }
 .total-row { font-weight: 700; }
+label.row select { border: 0; background: transparent; color: var(--muted); font: inherit; text-align: right; }
 
 /* movements: account switch + filters + statement lines */
 .switch { margin: 0 0 12px; }
@@ -265,7 +266,6 @@ button { cursor: pointer; }
 .view-only button { border: 0; background: none; color: #e8590c; font: inherit; font-weight: 600; cursor: pointer; padding: 4px 0; }
 
 /* Expected monthly expenses still to be charged. */
-.expected .due-row .acc-name { flex: 1; }
 
 /* Meaningful colour (see ui/format.ts). Declared late so it wins over the plain amount styles. */
 .t-debt, .acc-balance.t-debt, .stat-value.t-debt, .big-balance.t-debt, .mv-amount.t-debt { color: var(--danger); }
@@ -305,6 +305,7 @@ button { cursor: pointer; }
 .pair.big .tag { min-width: 84px; text-align: center; font-size: 12px; }
 .tag.plain { background: rgba(60, 60, 67, 0.08); color: var(--text); }
 .row.due-row, .row.total-row { align-items: center; }
+.pair-line.total { border-top: 1px solid rgba(60, 60, 67, 0.18); padding-top: 6px; align-self: stretch; }
 .owed.card { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 
 .owed-line { margin-top: 16px; }.saldos { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; margin: 16px 0 8px; }

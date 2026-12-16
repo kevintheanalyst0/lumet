@@ -22,15 +22,11 @@ try {
     { id: 'a', name: 'Servicio A', amount: 10000, day: 1, via: 'card' }, { id: 'b', name: 'Servicio B', amount: 15000, via: 'card' }] });
   await db.put('movements', { id: 'm', order: 1, createdAt: '2026-01-01T00:00:00Z', type: 'expense', accountId: 'c', amount: 15000, date: toISODate(new Date()), tag: 'mine' });
   await import('/src/main.ts');
-  const group = await until(() => $('.expected'), 'section');
-  const rows = $$('.due-row', group);
-  check('home lists only what has no movement yet', rows.length === 1 && rows[0].textContent.includes('Servicio A') && !group.textContent.includes('Servicio B'), group.textContent);
-  check('it is headed as still to be charged, with the amount once', $('.group-title', group).textContent === 'Falta por cobrarse' && group.textContent.split('$100.00').length === 2, group.textContent);
-  check('home only informs: no ticks, no add button, nothing to tap', !$('.tick', group) && !$('button', group) && !group.textContent.includes('Agregar'), group.innerHTML);
+  await until(() => $('.now'), 'home');
+  check('home has no statement, expected or later sections', !$('.expected') && !$('.current-cut') && !$('.plan-note') && !$('.fold'), $('#view').textContent);
   // Coming statements: planned card charges show in Movimientos and on the home list, outside every balance.
   const debt = $$('.total-row').find((e) => e.textContent.includes('Toda la deuda')).textContent;
   check('planned charges do not change the debt', debt.includes('Mío$150.00'), debt);
-  check('home says what to put aside', $$('.plan-note').some((e) => e.textContent.includes('$250.00')), $$('.plan-note').map((e) => e.textContent).join('|'));
   const byText = (s, text) => $$(s).find((e) => e.textContent.trim() === text);
   byText('.tab', 'Movimientos').click();
   (await until(() => byText('.chip', 'Tarjeta'), 'card chip')).click();
@@ -44,7 +40,7 @@ try {
   const summary = $('.group').textContent;
   check('shows what to put aside for that cut', summary.includes('A juntar') && summary.includes('$250.00'), summary);
   byText('.tab', 'Inicio').click();
-  await until(() => $('.expected .group'), 'home again');
+  await until(() => $('.now'), 'home again');
   $$('.tab').find((t) => t.textContent.includes('Ajustes')).click();
   (await until(() => $$('button.row').find((r) => r.textContent.startsWith('Servicio A')), 'settings list')).click();
   await until(() => $('.overlay.open'), 'edit sheet');

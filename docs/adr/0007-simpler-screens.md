@@ -14,3 +14,9 @@ Home had grown to about three phone screens, repeated balances, listed every fut
 Own and shared money are separate things; a combined figure means nothing. Wherever a card debt spans both, the screens show two amounts stacked ("Mío" above "Compartido", each with its tag) in the place the total used to be (`ui/pair.ts`, split by `domain/debt.ts`). Debt from before the first movement is its own third line. Home no longer shows a combined card balance, and the card ledger has no running total. This applies to any new screen.
 
 Same day: the add button moved from floating over the content to the middle of the tab bar; a tag tab header shows only its side; the workbook summary lost its combined card line and only lists shared money received but not yet paid to the card, when there is some.
+
+## Addendum: one total for the card debt (2026-12-15)
+The owner asked for the card's whole debt as one figure to check it against the bank. Home's "Toda la deuda" keeps both sides and adds a "Total" line. No other screen adds them.
+
+## Addendum: a shorter Home (2026-12-15)
+The statement in progress, the expected expenses and the later statements left Home; all three are in Movimientos. Home is: due now, the card's whole debt, what is owed to the user, and balances.

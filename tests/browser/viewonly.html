@@ -72,7 +72,7 @@ try {
   byText('.tab', 'Ajustes').click();
   await until(() => byText('span', 'Solo consulta'), 'settings card');
   check('settings hide import and upload', !byText('button', 'Importar respaldo') && !byText('button', 'Subir ahora'));
-  check('the Excel export is still offered', !!byText('button', 'Exportar Excel del último corte') && !!byText('button', 'Exportar respaldo'));
+  check('the Excel export is still offered', !!byText('button', 'Exportar Excel') && !!byText('button', 'Exportar respaldo'));
 
   byText('.tab', 'Inicio').click();
   await until(() => stat('Débito'), 'home');
