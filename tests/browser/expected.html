@@ -25,8 +25,8 @@ try {
   await until(() => $('.now'), 'home');
   check('home has no statement, expected or later sections', !$('.expected') && !$('.current-cut') && !$('.plan-note') && !$('.fold'), $('#view').textContent);
   // Coming statements: planned card charges show in Movimientos and on the home list, outside every balance.
-  const debt = $$('.total-row').find((e) => e.textContent.includes('Toda la deuda')).textContent;
-  check('planned charges do not change the debt', debt.includes('Mío$150.00'), debt);
+  const debt = $('.hero-total').textContent;
+  check('planned charges do not change the debt', debt === '$150.00', debt);
   const byText = (s, text) => $$(s).find((e) => e.textContent.trim() === text);
   byText('.tab', 'Movimientos').click();
   (await until(() => byText('.chip', 'Tarjeta'), 'card chip')).click();
@@ -41,7 +41,7 @@ try {
   check('shows what to put aside for that cut', summary.includes('A juntar') && summary.includes('$250.00'), summary);
   byText('.tab', 'Inicio').click();
   await until(() => $('.now'), 'home again');
-  $$('.tab').find((t) => t.textContent.includes('Ajustes')).click();
+  (await until(() => $('button[aria-label=Ajustes]'), 'settings button')).click();
   (await until(() => $$('button.row').find((r) => r.textContent.startsWith('Servicio A')), 'settings list')).click();
   await until(() => $('.overlay.open'), 'edit sheet');
   check('the list is edited in Ajustes', $('.overlay.open').textContent.includes('Editar gasto previsto'));

@@ -11,12 +11,13 @@ const payer = (ctx: AppContext): Account | undefined => {
   return live.find((a) => a.kind === 'debit') ?? live.find((a) => a.kind === 'cash');
 };
 
-export function payCardButton(ctx: AppContext, card: Account, today: string): HTMLElement | null {
+/** Opens the card payment, prefilled with the oldest closed statement. Null when there is no account to pay from. */
+export function payCard(ctx: AppContext, card: Account, today: string): (() => void) | null {
   const from = payer(ctx);
   if (!from) return null;
   const cfg = { cutDay: ctx.settings.cutDay, payDay: ctx.settings.payDay };
   const oldestClosed = cardDues(card, ctx.data.movements, cfg, today).periods.find((p) => p.status === 'closed' && p.pending > 0);
-  return h('button', { class: 'btn primary', onclick: () => openMovementSheet(ctx, undefined, undefined, { type: 'transfer', accountId: from.id, toAccountId: card.id, ...(oldestClosed ? { amount: oldestClosed.pending } : {}), note: 'Pago de tarjeta', title: 'Pagué la tarjeta' }) }, 'Pagué la tarjeta');
+  return () => openMovementSheet(ctx, undefined, undefined, { type: 'transfer', accountId: from.id, toAccountId: card.id, ...(oldestClosed ? { amount: oldestClosed.pending } : {}), note: 'Pago de tarjeta', title: 'Pagué la tarjeta' });
 }
 
 export function receivedButton(ctx: AppContext, dueNow: Cents): HTMLElement | null {

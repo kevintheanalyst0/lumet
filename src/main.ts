@@ -25,8 +25,7 @@ import { formatCloudDate, refreshView, takeConnectNotice } from './ui/sheets/clo
 const TABS: { id: TabId; label: string; svg: string }[] = [
   { id: 'home', label: 'Inicio', svg: '<path d="M4 11.5 12 5l8 6.5"/><path d="M6 10v9h12v-9"/>' },
   { id: 'movements', label: 'Movimientos', svg: '<path d="M5 7h14M5 12h14M5 17h9"/>' },
-  { id: 'loans', label: 'Me deben', svg: '<path d="M7 8h11l-3-3M17 16H6l3 3"/>' },
-  { id: 'settings', label: 'Ajustes', svg: '<path d="M5 8h9M18 8h1M5 16h1M10 16h9"/><circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>' },
+  { id: 'loans', label: 'Me deben', svg: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.5-3.3 2.7-5 5.5-5s5 1.7 5.5 5M16 5.5a3 3 0 0 1 0 5.5M17.5 14.5c1.8.7 2.8 2.2 3 4.5"/>' },
 ];
 
 async function openDatabase(): Promise<{ db: Database; storage: AppContext['storage'] }> {
@@ -82,6 +81,7 @@ async function start(): Promise<void> {
     prefs: await loadPrefs(db),
     selectedAccountId: undefined,
     filter: { period: 'current', tag: 'all' },
+    homeCut: undefined,
     reportPeriod: undefined,
     async reload() {
       [ctx.settings, ctx.data, ctx.prefs] = await Promise.all([loadSettings(db), loadAll(db), loadPrefs(db)]);
@@ -123,9 +123,8 @@ async function start(): Promise<void> {
         h('span', {}, t.label),
       ),
     );
-    // The add button sits in the middle of the bar, so it never covers an amount.
-    tabs.splice(tabs.length / 2, 0, fab);
-    nav.replaceChildren(...tabs);
+    // The add button sits beside the floating bar, so it never covers an amount. Ajustes opens from Home.
+    nav.replaceChildren(h('div', { class: 'tabpill' }, ...tabs), fab);
   }
 
   root.replaceChildren(view, nav);

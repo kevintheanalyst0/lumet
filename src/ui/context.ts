@@ -26,6 +26,8 @@ export interface AppContext {
   /** Account shown in the Movimientos tab. */
   selectedAccountId: string | undefined;
   filter: LedgerFilter;
+  /** Cut shown on Home; the one in progress when unset. */
+  homeCut: string | undefined;
   /** Cut date of the period shown in the report screen. */
   reportPeriod: string | undefined;
   /** Re-reads everything from storage and redraws the current screen. */

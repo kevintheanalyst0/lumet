@@ -64,7 +64,10 @@ const have = () => stat('Débito');
 const pairOf = (root) => $$('.pair-line', typeof root === 'string' ? $(root) : root).map((l) => l.textContent).join('|');
 // The add button lives in the bar: it must never sit over the content.
 const addButtonClear = () => { const f = $('.fab').getBoundingClientRect(); const bar = $('.tabbar').getBoundingClientRect(); return $('.fab').parentElement === $('.tabbar') && f.top >= bar.top && f.bottom <= bar.bottom; };
-const goTab = async (label) => { click(byText('.tab', label)); await settle(); };
+// Ajustes opens from the button on Home.
+const goTab = async (label) => { if (label === 'Ajustes') { click(byText('.tab', 'Inicio')); await settle(); click($('button[aria-label=Ajustes]')); } else click(byText('.tab', label)); await settle(); };
+// What the dark card says has to be paid, column by column.
+const dueOf = () => $$('.now .due').map((e) => e.textContent).join('|');
 const ledgerBalances = () => $$('.mv-row').map((r) => $('.mv-bal', r).textContent);
 // Movimientos opens on the statement in progress; the ledger checks look at every period.
 const showAll = async () => { const s = $('select[aria-label=Periodo]'); if (s && s.value !== 'all') { setVal(s, 'all'); await settle(); } };
@@ -83,10 +86,9 @@ try {
   await addAccount('Efectivo', 'Efectivo', '', false);
   await addAccount('Tarjeta', 'Crédito', '3,000', false);
   const labels = $$('.saldos .stat-label').map((e) => e.textContent);
-  check('home shows the money there is in one row, without a card total', labels.join() === 'Débito,Efectivo', labels.join());
-  const tops = new Set($$('.saldos .stat').map((e) => Math.round(e.getBoundingClientRect().top)));
-  check('the balances really sit side by side and fit', tops.size === 1 && document.documentElement.scrollWidth <= window.innerWidth, [...tops].join());
-  check('debt from before the first movement is due now', pairOf('.now') === 'Anterior$3,000.00' && $('.now').textContent.includes('Saldo anterior'), $('.now')?.textContent);
+  check('home lists the money there is, without the card among the accounts', labels.join() === 'Débito,Efectivo', labels.join());
+  check('home fits the width', document.documentElement.scrollWidth <= window.innerWidth);
+  check('debt from before the first movement is due now', dueOf().startsWith('Anterior$3,000.00|Saldo anterior') && $('.hero-total').textContent === '$3,000.00', dueOf());
 
   await addMovement({ type: 'Ingreso', amount: '1500', category: 'Venta', account: 'Cuenta A' });
   check('1,000 + 1,500 = 2,500', have() === '$2,500.00', have());
@@ -178,10 +180,9 @@ try {
   await goTab('Me deben');
   check('Me deben offers receiving the shared money', !!byText('button', 'Me pagaron') && !!$('.shared-owed'), '');
   await goTab('Inicio');
-  check('Home offers paying the card under what is due now', !!byText('.now button', 'Pagué la tarjeta') && pairOf('.now') === 'Anterior$2,000.00', pairOf('.now'));
+  check('Home offers paying the card among the quick actions', !!$('.acts .act.pay') && dueOf().startsWith('Anterior$2,000.00'), dueOf());
   check('Home has no statement or later sections', !$('.current-cut') && !$('.expected') && !$('.fold'), $('#view').textContent);
-  const totalRow = $$('.total-row').find((r) => r.textContent.includes('Toda la deuda'));
-  check('the debt shows each side and the card total', pairOf(totalRow) === 'Mío$99.50|Compartido$1,100.00|Anterior$2,000.00|Total$3,199.50', pairOf(totalRow));
+  check('the dark card shows the whole card debt', $('.hero-total').textContent === '$3,199.50', $('.hero-total').textContent);
 
   await goTab('Movimientos');
   const card = byText('.chip', 'Tarjeta'); if (card) { click(card); await settle(); }

@@ -46,7 +46,7 @@ try {
   await import('/src/main.ts');
   if (!secondLoad) {
     await until(() => byText('button', 'Agregar cuenta'), 'empty state');
-    byText('.tab', 'Ajustes').click();
+    byText('.tab', 'Inicio').click(); (await until(() => $('button[aria-label=Ajustes]'), 'settings button')).click();
     (await until(() => byText('button', 'Activar respaldo en la nube'), 'cloud button')).click();
     const sheet = await until(top, 'cloud sheet');
     setVal($('input[type=email]', sheet), 'owner@example.test');

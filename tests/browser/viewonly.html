@@ -54,7 +54,7 @@ try {
   await import('/src/main.ts');
   if (!second) {
     await until(() => byText('button', 'Agregar cuenta'), 'empty state');
-    byText('.tab', 'Ajustes').click();
+    byText('.tab', 'Inicio').click(); (await until(() => $('button[aria-label=Ajustes]'), 'settings button')).click();
     (await until(() => byText('button', 'Activar respaldo en la nube'), 'cloud button')).click();
     const sheet = await until(top, 'cloud sheet');
     setVal($('input[type=email]', sheet), 'owner@example.test');
@@ -69,7 +69,7 @@ try {
 
   await until(() => $('.view-only'), 'view-only banner');
   check('connects as view-only, restarts and shows the banner', $('.view-only').textContent.includes('Solo consulta'));
-  byText('.tab', 'Ajustes').click();
+  byText('.tab', 'Inicio').click(); (await until(() => $('button[aria-label=Ajustes]'), 'settings button')).click();
   await until(() => byText('span', 'Solo consulta'), 'settings card');
   check('settings hide import and upload', !byText('button', 'Importar respaldo') && !byText('button', 'Subir ahora'));
   check('the Excel export is still offered', !!byText('button', 'Exportar Excel') && !!byText('button', 'Exportar respaldo'));
