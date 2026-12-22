@@ -1,3 +1,5 @@
+@font-face { font-family: 'Outfit'; src: url('/fonts/outfit.ttf') format('truetype'); font-weight: 100 900; font-display: swap; }
+
 :root {
   color-scheme: light;
   --bg: #f2f3f6;
@@ -10,7 +12,7 @@
   --danger: #d70015;
   --radius: 20px;
   --tabbar-h: 76px;
-  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui, 'Segoe UI', sans-serif;
+  --font: 'Outfit', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui, 'Segoe UI', sans-serif;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -347,3 +349,9 @@ label.row select { border: 0; background: transparent; color: var(--muted); font
 .single-action { margin: 4px 0 8px; }
 .cuadre-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 
+
+/* Outfit reads best with lighter figures and titles. */
+.hero-total, .amount-input, .sheet .quick input.amount-input { font-weight: 500; }
+.large-title, .home-head h1, .stat-value, .cut-value, .big-balance, .now-amount, .pair.big .acc-balance { font-weight: 600; }
+.due-value { font-weight: 600; }
+.tab { font-size: 12px; }
