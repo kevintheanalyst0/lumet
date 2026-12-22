@@ -8,8 +8,7 @@ import { pair } from '../pair';
 import type { AppContext } from '../context';
 import { h } from '../dom';
 import { waitingTone } from '../format';
-import { receivedButton } from '../settle';
-import { openLoanSheet } from '../sheets/loan';
+import { openLoanSheet, openPaymentSheet, type OwedSource } from '../sheets/loan';
 import { shareText } from '../share';
 
 export function loansScreen(ctx: AppContext): HTMLElement {
@@ -66,9 +65,13 @@ export function loansScreen(ctx: AppContext): HTMLElement {
           toShow.length === 0 ? h('div', { class: 'row static' }, h('span', { class: 'muted' }, 'Nada por cobrar')) : null,
           h('div', { class: 'row static total-row' }, h('span', {}, 'Por cobrar ahora'), h('span', { class: `acc-balance ${waitingTone(shared.dueNow)}` }, formatAmount(shared.dueNow))),
         ),
-        viewOnly ? null : h('div', { class: 'single-action' }, receivedButton(ctx, shared.dueNow)),
       ]
     : [];
+
+  // Each option says how much is pending, so it is clear which debt a payment belongs to.
+  const sources: OwedSource[] = [];
+  if (hasShared) sources.push({ type: 'reimbursement', label: `${ctx.settings.sharedTagName} · ${formatAmount(shared.dueNow)}` });
+  if (hasLoans) sources.push({ type: 'repayment', label: `Préstamos · ${formatAmount(owed)}` });
 
   return h(
     'section',
@@ -81,6 +84,7 @@ export function loansScreen(ctx: AppContext): HTMLElement {
         { kind: 'shared', label: ctx.settings.sharedTagName, amount: shared.dueNow, tone: waitingTone(shared.dueNow) },
         { kind: 'plain', label: owed < 0 ? 'A tu favor' : 'Préstamos', amount: Math.abs(owed) as Cents, tone: owed === 0 ? 't-good' : 't-wait' },
       ], 'big')),
+    viewOnly || sources.length === 0 ? null : h('button', { class: 'btn primary pay-in', onclick: () => openPaymentSheet(ctx, sources) }, 'Me pagaron'),
     ...sharedPart,
     h('h3', { class: 'group-title' }, hasLoans ? `Préstamos · ${formatAmount(owed)}` : 'Préstamos'),
     viewOnly
@@ -88,8 +92,7 @@ export function loansScreen(ctx: AppContext): HTMLElement {
       : h(
           'div',
           { class: 'loan-actions' },
-          h('button', { class: 'btn primary', onclick: () => openLoanSheet(ctx, undefined, 'loan') }, 'Presté'),
-          h('button', { class: 'btn plain', onclick: () => openLoanSheet(ctx, undefined, 'repayment') }, 'Me devolvieron'),
+          h('button', { class: 'btn plain', onclick: () => openLoanSheet(ctx, undefined, 'loan') }, 'Presté dinero'),
         ),
     rows.length === 0
       ? h('div', { class: 'empty small-empty' }, h('p', { class: 'muted' }, 'Aquí llevarás lo que prestas y lo que te pagan, con el saldo después de cada movimiento.'))

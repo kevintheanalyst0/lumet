@@ -355,3 +355,5 @@ label.row select { border: 0; background: transparent; color: var(--muted); font
 .large-title, .home-head h1, .stat-value, .cut-value, .big-balance, .now-amount, .pair.big .acc-balance { font-weight: 600; }
 .due-value { font-weight: 600; }
 .tab { font-size: 12px; }
+
+.pay-in { margin: 0 0 16px; }

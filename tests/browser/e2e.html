@@ -141,17 +141,20 @@ try {
   await goTab('Me deben');
   check('the owed screen starts with nothing to receive', pairOf('.owed') === 'Compartido$0.00|Préstamos$0.00' && !!$('.empty'), pairOf('.owed'));
   const addLoan = async ({ kind, amount, note, account }) => {
-    click(byText('button', kind, $('.loan-actions'))); const sh = await until(top, 'loan sheet');
+    const repay = kind === 'Me pagaron';
+    click(repay ? $('.pay-in') : byText('button', kind, $('.loan-actions'))); const sh = await until(top, 'loan sheet');
+    const loanChip = repay ? $$('.chips[aria-label="De qué"] .chip', sh).find((c) => c.textContent.startsWith('Préstamos')) : null;
+    if (loanChip) click(loanChip);
     setVal($('.amount-input', sh), amount); setVal($('input[placeholder^="Nota"]', sh), note || '');
     if (account) click(byText('.chip', account, $('.chips[aria-label=Cuenta]', sh)));
     click($('button[type=submit]', sh)); await settle();
     const warn = byText('button', 'Sí, es otro'); if (warn) { click(warn); await settle(); }
     await closed(); await settle();
   };
-  await addLoan({ kind: 'Presté', amount: '900', note: 'mercado' });
+  await addLoan({ kind: 'Presté dinero', amount: '900', note: 'mercado' });
   check('a loan raises what is owed and shows the note first', pairOf('.owed').endsWith('Préstamos$900.00') && $('.mv-title').textContent === 'mercado' && $('.mv-bal').textContent === '$900.00', pairOf('.owed'));
-  await addLoan({ kind: 'Presté', amount: '300', note: 'taxi', account: 'Cuenta A' });
-  await addLoan({ kind: 'Me devolvieron', amount: '500', note: 'abono', account: 'Cuenta A' });
+  await addLoan({ kind: 'Presté dinero', amount: '300', note: 'taxi', account: 'Cuenta A' });
+  await addLoan({ kind: 'Me pagaron', amount: '500', note: 'abono', account: 'Cuenta A' });
   check('a repayment lowers it (900 + 300 - 500 = 700) and the saldo column runs', pairOf('.owed').endsWith('Préstamos$700.00') && $$('.mv-bal').map((e) => e.textContent).join() === '$700.00,$1,200.00,$900.00', $$('.mv-bal').map((e) => e.textContent).join());
   check('loans can be shared as a statement', !!byText('button', 'Compartir estado'), '');
   await goTab('Inicio');
